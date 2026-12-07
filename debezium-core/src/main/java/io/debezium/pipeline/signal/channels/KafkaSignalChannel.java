@@ -18,6 +18,7 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.ConfigDef;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -49,6 +50,7 @@ public class KafkaSignalChannel implements SignalChannelReader {
     private static final String CONSUMER_PREFIX = CONFIGURATION_FIELD_PREFIX_STRING + "consumer.";
     public static final String CHANNEL_OFFSET = "channelOffset";
     public static final String CHANNEL_NAME = "kafka";
+    private static final Duration POSITION_TIMEOUT = Duration.ofSeconds(30);
 
     private String topicName;
     private String connectorName;
@@ -161,7 +163,16 @@ public class KafkaSignalChannel implements SignalChannelReader {
         Configuration consumerConfig = buildKafkaConfiguration(signalConfig);
         this.signalsConsumer = new KafkaConsumer<>(consumerConfig.asProperties());
         LOGGER.info("Subscribing to signals topic '{}'", topicName);
-        signalsConsumer.assign(Collect.arrayListOf(new TopicPartition(topicName, 0)));
+        TopicPartition partition = new TopicPartition(topicName, 0);
+        signalsConsumer.assign(Collect.arrayListOf(partition));
+        // poll(Duration) does not wait for the consumer's position the way poll(long) did. Get it now, otherwise it
+        // is set only after several reads and a signal sent before then is skipped when the offset is reset to the latest.
+        try {
+            signalsConsumer.position(partition, POSITION_TIMEOUT);
+        }
+        catch (KafkaException e) {
+            LOGGER.warn("Couldn't get the position in the signals topic '{}': {}", topicName, e.getMessage());
+        }
     }
 
     @Override
