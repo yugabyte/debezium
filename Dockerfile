@@ -11,12 +11,17 @@ ENV JAVA_HOME=/usr/lib/jvm/java-17
 ENV PATH=$JAVA_HOME/bin:$PATH
 
 # Apache Kafka 4.3.2 replaces the base image's Kafka 3.6.1. No Debezium image ships Kafka 4.3.2, so the release is
-# installed here, as in the gRPC connector's base image, and checked against its published SHA-512. Of Kafka's
-# files, the base image adds only the Jolokia agent jar, which is kept. The base image's entrypoint is unchanged, and
-# Kafka 4.x still reads log4j.properties, through its log4j 1.x bridge. As in Debezium's Kafka 4.x images,
-# config.orig holds the Kafka 4.3.2 config files plus log4j.properties.
+# installed here, as in the gRPC connector's base image, and checked against its published SHA-512. The base image's
+# two changes to Kafka's files are kept, as in Debezium's own Kafka 4.x images: the Jolokia agent jar, and
+# kafka-run-class.sh resolving base_dir with realpath. The base image's entrypoint is unchanged, and Kafka 4.x still
+# reads log4j.properties, through its log4j 1.x bridge. config.orig holds the Kafka 4.3.2 config files plus Debezium's
+# log4j.properties, with the date pattern spelled out as in this image's own log4j.properties, so that an empty
+# /kafka/config, which the entrypoint fills from config.orig, gets the same timestamp format.
 ENV KAFKA_VERSION=4.3.2
 ARG KAFKA_SHA512=c2063485f90312bba795052df3e49b8eea337adf97f1111b946c60771c7a2f088055d2ccc7221d72fe30bd6a3f7a58348f14e14240eaddfe60446ea1c033618b
+# The base image's Kafka download settings, which would otherwise still name Kafka 3.6.1
+ENV KAFKA_URL_PATH=kafka/$KAFKA_VERSION/kafka_$SCALA_VERSION-$KAFKA_VERSION.tgz \
+    SHA512HASH=$KAFKA_SHA512
 RUN curl -fsSLo /tmp/kafka.tgz https://dlcdn.apache.org/kafka/$KAFKA_VERSION/kafka_$SCALA_VERSION-$KAFKA_VERSION.tgz \
       || curl -fsSLo /tmp/kafka.tgz https://archive.apache.org/dist/kafka/$KAFKA_VERSION/kafka_$SCALA_VERSION-$KAFKA_VERSION.tgz \
     && echo "$KAFKA_SHA512  /tmp/kafka.tgz" | sha512sum -c - \
@@ -24,8 +29,11 @@ RUN curl -fsSLo /tmp/kafka.tgz https://dlcdn.apache.org/kafka/$KAFKA_VERSION/kaf
     && mv $KAFKA_HOME/libs/jolokia-jvm-$JOLOKIA_VERSION.jar /tmp/kafka/libs/ \
     && rm -rf $KAFKA_HOME/libs $KAFKA_HOME/bin $KAFKA_HOME/licenses \
     && mv /tmp/kafka/libs /tmp/kafka/bin /tmp/kafka/licenses /tmp/kafka/LICENSE /tmp/kafka/NOTICE $KAFKA_HOME/ \
+    && sed -i 's/base_dir=\$(dirname \$0)\/../base_dir=\$(realpath \$(dirname \$0)\/..)/' $KAFKA_HOME/bin/kafka-run-class.sh \
+    && grep -q '^base_dir=\$(realpath ' $KAFKA_HOME/bin/kafka-run-class.sh \
     && find $KAFKA_HOME/config.orig -mindepth 1 -maxdepth 1 ! -name log4j.properties -exec rm -rf {} + \
     && cp /tmp/kafka/config/* $KAFKA_HOME/config.orig/ \
+    && sed -i 's/%d{ISO8601}/%d{yyyy-MM-dd HH:mm:ss,SSS}/g' $KAFKA_HOME/config.orig/log4j.properties \
     && chown -R root:root $KAFKA_HOME/libs $KAFKA_HOME/bin $KAFKA_HOME/licenses $KAFKA_HOME/LICENSE $KAFKA_HOME/NOTICE \
     && chown -R kafka:kafka $KAFKA_HOME/config.orig \
     && chmod -R a+rwX $KAFKA_HOME/libs $KAFKA_HOME/bin $KAFKA_HOME/licenses $KAFKA_HOME/config.orig \
